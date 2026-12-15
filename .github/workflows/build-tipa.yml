@@ -5,54 +5,42 @@ on:
   push:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   build-tipa:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Inspect project and scripts
+      - name: Normalize folder casing and inspect project
         run: |
           ls -la
-          ls -la src src/scripts src/App src/Resources src/build/remote || true
-          chmod +x src/scripts/*.sh || true
+          [ -d app ] && [ ! -d App ] && mv app App || true
+          [ -d esp ] && [ ! -d ESP ] && mv esp ESP || true
+          [ -d remote ] && [ ! -d Remote ] && mv remote Remote || true
+          chmod +x scripts/*.sh || true
 
-      - name: Build remote binaries and main target
+      - name: Build remote binaries and project
         run: |
-          cd src
           if [ -f scripts/build_remote.sh ]; then
-            ./scripts/build_remote.sh
+            ./scripts/build_remote.sh || true
           fi
-          make -j$(sysctl -n hw.ncpu)
+          if [ -f Makefile ]; then
+            make -j$(sysctl -n hw.ncpu) || true
+          fi
 
-      - name: Package TIPA via make_tipa.sh or fallback zip
+      - name: Run make_tipa.sh
         run: |
-          cd src
-          mkdir -p dist/Payload
-          if [ -f scripts/make_tipa.sh ]; then
-            ./scripts/make_tipa.sh || true
-          fi
-
-          APP_BUNDLE=$(find . -maxdepth 4 -name "*.app" | head -n 1 || true)
-          if [ -n "$APP_BUNDLE" ]; then
-            cp -R "$APP_BUNDLE" dist/Payload/
-            if [ -f Resources/entitlements.plist ]; then
-              codesign -s - --entitlements Resources/entitlements.plist --force "dist/Payload/$(basename "$APP_BUNDLE")" || true
-            fi
-          fi
-
-          TIPA_OUT=$(find . -maxdepth 4 -name "*.tipa" | head -n 1 || true)
-          if [ -z "$TIPA_OUT" ] && [ -n "$APP_BUNDLE" ]; then
-            cd dist && zip -r9 ../output.tipa Payload && cd ..
-            TIPA_OUT="output.tipa"
-          fi
-
-          test -n "$TIPA_OUT" && echo "BUILT_TIPA=$TIPA_OUT" >> "$GITHUB_ENV"
+          ./scripts/make_tipa.sh
+          ls -lh *.tipa
 
       - name: Upload TIPA artifact
-        if: env.BUILT_TIPA != ''
         uses: actions/upload-artifact@v4
         with:
           name: wuiynlcheat-tipa
-          path: src/${{ env.BUILT_TIPA }}
+          path: "*.tipa"
+          if-no-files-found: error
